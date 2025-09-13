@@ -1,0 +1,125 @@
+states:
+  # LOS Application States
+  - pre_funding     # Pre-Funding
+  - pending_funding # Pending Funding
+  - open_repaying   # Open - Repaying
+  - active          # Active
+  - originated      # Originated
+
+  # fake status, to be deleted
+  - approved_for_funding
+
+
+rules:
+  los::Pre-Funding Apps:
+    state: ">= pre_funding"
+
+    rules:
+      los::origination_date is not a federal holiday:
+        rule:   is_business_day(origination_date)
+
+      los::origination_date must equal esign_date + 3 business days:
+        rule:   is_origination_date_equal_to_3_biz_days_after_esign_date
+
+      los::DTI must <= 0.60 for tier 1-3:
+        when:   in_list(pricing_tier, ["t1", "t2", "t3"])
+        rule:   lte(dti, "0.60")
+
+      los::DTI must <= 0.55 for tier 4-6:
+        when:   in_list(pricing_tier, ["t4", "t5", "t6"])
+        rule:   lte(dti, "0.55")
+
+      los::Must have valid Premium Rate (cf238) for Non-CRB:
+        rule:   gt(premium_rate, 0)
+        ignore: ["crb_thrm_main", "crb_thrm_prime", "crb_fortress"]
+
+      los::must have valid fico:
+        rule:   gt(fico, 0)
+      
+      # los::There must be 1 TIL Payment:
+      #   rule:   eq(1, len(til_payments))
+
+      los::NDI must be (UV1 - UV3 - UV4)/12 - (UV2 + UV5):
+        # formula taken from origination_v2.yml template
+        # (UnderwritingVariable1 - UnderwritingVariable3 - UnderwritingVariable4)/12 - (UnderwritingVariable2 + UnderwritingVariable5)
+        rule:  eq_with_threshold(ndi, (total_annual_income - credit_policy_federal_tax_payment - credit_policy_state_tax_payment)/12 - (monthly_housing_payment + credit_policy_tradeline_nonmortgage_monthly_pay), 0.0101)
+
+      los::DTI must be (UV2*12 + UV5*12)/UV1:
+        # UNDERWRITINGVARIABLEs are taken from origination_v2.yml template
+        # (UnderwritingVariable2*12 + UnderwritingVariable5*12) / UnderwritingVariable1
+        rule:  eq_with_threshold(dti, (monthly_housing_payment*12 + credit_policy_tradeline_nonmortgage_monthly_pay*12) / total_annual_income, 0.0101)
+
+      los::Loan Amount cf668 must match with loan_setup_entity value:
+        rule:  eq_with_threshold(loan_amount, cf_loan_amount, 0.01)
+
+      los::Loan Term cf672 must match with loan_setup_entity value:
+        rule:  eq(loan_term, cf_loan_term)
+
+      los::Origination Fee cf669 must match with loan_setup_entity value:
+        rule:  eq_with_threshold(origination_fee, cf_origination_fee, 0.01)
+
+      ##########################
+      # CPS-1608/CPS-1715
+      los::Loan min/max and APR thresholds:
+        state:  ">= pre_funding"
+        rules:
+
+          # APR
+          # cls::APR for turn down loans from CRB_THRM_MAIN/CRB_THRM_PRIME must <= 29.99:
+          #   when:   is_turn_down
+          #   rule:   lte(loan_apr, 29.99)
+          #   only:   ["crb_thrm_main", "crb_thrm_prime"]
+
+          # cls::APR for non-turn-down loans from CRB_THRM_MAIN/CRB_THRM_PRIME must <= 25:
+          #   when:   eq(is_turn_down, False)
+          #   rule:   lte(loan_apr, 25)
+          #   only:   ["crb_thrm_main", "crb_thrm_prime"]
+
+          los::APR for ACU must <= 25:
+            rule:   lte(loan_apr, 25)
+            only:   ["acu"]
+
+          los::APR for GSCU, VCU must <= 21:
+            rule:   lte(loan_apr, 21)
+            only:   ["gscu", "vcu"]
+
+          los::APR for FTCU, TFCU, USAFCU, BFCU, GSCU_PART, MSUFCU, ALUMNIFI must <= 18:
+            rule:   lte(loan_apr, 18)
+            only:   ["ftcu", "tfcu", "usafcu", "bfcu", "gscu_part", "msufcu", "alumnifi"]
+
+          # cls::state-specific APR thresholds for turn down loans from CRB_THRM_MAIN/CRB_THRM_PRIME:
+          #   when:   is_turn_down
+          #   only:   ["crb_thrm_main", "crb_thrm_prime"]
+
+          #   rules:
+          #     cls::APR in NY for turn down loans from CRB_THRM_MAIN/CRB_THRM_PRIME must <= 16:
+          #       when:   eq(address_state, "NY")
+          #       rule:   lte(loan_apr, 16)
+
+          #     cls::APR in ME for turn down loans from CRB_THRM_MAIN/CRB_THRM_PRIME must <= 12.25:
+          #       when:   eq(address_state, "ME")
+          #       rule:   lte(loan_apr, 12.25)
+
+          #     cls::APR in CT, VT for turn down loans from CRB_THRM_MAIN/CRB_THRM_PRIME must <= 12:
+          #       when:   in_list(address_state, ["CT", "VT"])
+          #       rule:   lte(loan_apr, 12)
+
+          los::APR in TX, WV for ACU, GSCU, VCU must <= 18:
+            when:   in_list(address_state, ["TX", "WV"])
+            rule:   lte(loan_apr, 18)
+            only:   ["acu", "gscu", "vcu"]
+
+          # Amount
+          los::Loan amount must >= 5000:
+            rule:   gte(loan_amount_as_money, 5000)
+
+          los::Loan amount must <= 50000:
+            rule:   lte(loan_amount_as_money, 50000)
+
+          los::Loan amount in MD must >= 6100:
+            when:   eq(address_state, "MD")
+            rule:   gte(loan_amount_as_money, 6100)
+
+          los::Loan amount in NM must >= 5100:
+            when:   eq(address_state, "NM")
+            rule:   gte(loan_amount_as_money, 5100)

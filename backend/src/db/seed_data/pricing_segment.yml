@@ -1,0 +1,64 @@
+# ref: https://docs.google.com/spreadsheets/d/1v_n6ddTqW6NR595O2M4qOaLgVpZmE7TID4qLg5Hjqkw/edit?gid=1209281871#gid=1209281871
+common_rules: &common_rules
+  # CM7 Score <= 0.20899070
+  - lte(risk_model_score, 0.20899070)
+  # CM6 Score <= 0.25136217
+  - lte(cm_6_score, 0.25136217)
+  # FICO 8 Score >= 640
+  - gte(fico, 640)
+  # Credit History (Years) (V71_AT20S) >= 3
+  - gte(convert_months_to_years(credit_policy_mo_since_oldest_trd_open), 3)
+  # Number of satisfactory open trades (V71_AT03S) >= 2
+  - gte(credit_policy_satisfactory_open_trades, 2)
+  # Current Delinquencies (N05_G082) == 0
+  - eq(credit_policy_trades_past_due_in_2_mo, 0)
+  # TradelineNDI >= 1000
+  - gte(ndi, 1000)
+  # DTI <= 0.55
+  - lte(dti, 0.55)
+  # Number of Inquiries within last 6 months (excluding auto and mortgage inquiries) (V71_S114S) <= 2
+  - lte(credit_policy_deduped_inq_6_mo, 2)
+  # Number of 90+ days past due in the last 12 months (V71_G069S) == 0
+  - eq(credit_policy_trades_90_day_delinq_in_12_mo, 0)
+  # Months since derogatory public record (V71_G095S) >= 24 or in [-0.5, -1, -2, -3, -4, -5, -6]
+  - any(gt(appmossincederogpubrec, 24), in_list(appmossincederogpubrec, ["-0.5", "-1", "-2", "-3", "-4", "-5", "-6"]))
+  # Number of unsecured installment trades opened in the last 12 months (UnsecuredInstallmentTradesOpenedLast12mo) <= 1
+  - lte(credit_policy_unsecured_installment_loans_opened, 1)
+  # DaysSinceMostRecentUnsecuredInstallmentLoan: if FICO > 760 and CM7score <= 0.08898402 then >= 30 else >= 180
+  - if_else(all_true(gt(fico, 760), lte(risk_model_score, 0.08898402)), any(is_blank(credit_policy_days_since_unsecured_install_loan), gte(credit_policy_days_since_unsecured_install_loan, 30)), any(is_blank(credit_policy_days_since_unsecured_install_loan), gte(credit_policy_days_since_unsecured_install_loan, 180)))
+  # DaysSinceMostRecentUILInquiry: if FICO >760 and CM7score <= 0.08898402 then >= 15 else >= 60
+  - if_else(all_true(gt(fico, 760), lte(risk_model_score, 0.08898402)), any(is_blank(credit_policy_days_since_unsecured_install_loan), gte(credit_policy_days_since_unsecured_install_loan, 15)), any(is_blank(credit_policy_days_since_unsecured_install_loan), gte(credit_policy_days_since_unsecured_install_loan, 60)))
+  # MaxUtilizationOfUnsecuredInstallmentLoan: if FICO > 760 and CM7score <= 0.05898776 then <= 100% else <= 90%
+  - if_else(all_true(gt(fico, 760), lte(risk_model_score, 0.05898776)), lte(credit_policy_max_util_of_install_loan, 1), lte(credit_policy_max_util_of_install_loan, 0.9))
+  # PctNewBCTradesInPast12mo: if FICO > 760 and CM7score <= 0.05898776 then <= 100% else <= 40%
+  - if_else(all_true(gt(fico, 760), lte(risk_model_score, 0.05898776)), lte(credit_policy_percent_new_bc_trades_last_year, 1), lte(credit_policy_percent_new_bc_trades_last_year, 0.4))
+  # Requested loan amount / Total credit line of open revolving trades verified in past 12 months (V71_RE28S) <= 1.6
+  - lte(credit_policy_requested_amount_to_revolving_ln_rt, 1.6)
+  # TradelineRevolvingTradesBalance + TradelineUnsecuredInstallmentLoansBalance >= 3000
+  - gte(credit_policy_tradeline_revolving_balance + credit_policy_tradeline_unsecured_installment_bala, 3000)
+
+rules:
+  pricing_segment::CP7.8 apps must have a valid 'Swap In Indicator':
+    when: eq(credit_policy_version, "7.8")
+    rule: in_list(swap_in_indicator, ["In-In", "SB Swap", "All Other Swap"])
+
+  pricing_segment::Swap Indicator 'In-In' is valid:
+    when: eq(swap_in_indicator, "In-In")
+    rule:
+      # '*common_rules' becomes a nested array in 'rule' which is post-processed in evaluate() method from `dags/fundsflow/los/los_sanity_check/rules.py`
+      - *common_rules
+      # Requested loan amount / [TradelineRevolvingTradesBalance + TradelineUnsecuredInstallmentLoansBalance] <= 1.6
+      - lte(requested_loan_amount / (credit_policy_tradeline_revolving_balance + credit_policy_tradeline_unsecured_installment_bala), 1.6)
+
+  pricing_segment::Swap Indicator 'SB Swap' is valid:
+    when: eq(swap_in_indicator, "SB Swap")
+    rule:
+      # '*common_rules' becomes a nested array in 'rule' which is post-processed in evaluate() method from `dags/fundsflow/los/los_sanity_check/rules.py`
+      - *common_rules
+      # Requested loan amount / [TradelineRevolvingTradesBalance + TradelineUnsecuredInstallmentLoansBalance] >= 1.6
+      - gte(requested_loan_amount / (credit_policy_tradeline_revolving_balance + credit_policy_tradeline_unsecured_installment_bala), 1.6)
+
+  # 'All Other Swap' loans have to satisfy the CP7.8 but they don't have to meet the criteria of the other segments
+  # pricing_segment::Swap Indicator 'All Other Swap' is valid:
+  #   when: eq(swap_in_indicator, "All Other Swap")
+  #   rule:
